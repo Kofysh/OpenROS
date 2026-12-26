@@ -708,6 +708,15 @@ class AssignedServers(unittest.TestCase):
         self.event("up-client", PLUTO_DNS4_1="127.0.0.1", PLUTO_DNS4_2="x; id", PLUTO_DNS4_3="224.0.0.1")
         self.assertEqual(ipsec_dns.learned(), ([], []))
 
+    def test_a_bad_saved_address_does_not_hide_the_others(self):
+        self.event("up-client", PLUTO_DNS4_1="192.0.2.1")
+        path = self.folder / "policy-0123ABCD.1"
+        way, owner, *_ = path.read_text().split()
+        for servers in ("invalid 192.0.2.1 2001:db8::53", "192.0.2.1 127.0.0.1 2001:db8::53"):
+            with self.subTest(servers=servers):
+                path.write_text(f"{way} {owner} {servers}\n")
+                self.assertEqual(ipsec_dns.learned(), ([], ["192.0.2.1", "2001:db8::53"]))
+
     def test_the_line_for_the_shell_has_nothing_from_outside(self):
         self.assertTrue(ipsec_dns.command("yes", "policy-0123ABCD").endswith(" yes policy-0123ABCD"))
         for words in (("yes; id", "policy-0123ABCD"), ("yes", "policy-0123ABCD; id"), ("no", "policy-0123ABCD"), ("yes", "../x")):

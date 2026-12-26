@@ -252,9 +252,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--iso", type=Path, default=default_iso(), help="defaults to the configured release")
     parser.add_argument("--uefi", action="store_true", help="boot with OVMF instead of BIOS")
+    parser.add_argument("--skip-reference-comparison", action="store_true", help="run live sessions and reboot checks without the separately recorded RouterOS data")
     args = parser.parse_args()
     if not args.iso.is_file():
         parser.error("--iso must be a regular file")
+    if not args.skip_reference_comparison and not (ROOT / "docs/reference/live-7.24.8.json").is_file():
+        parser.error("recorded reference data is missing; use --skip-reference-comparison for live checks only")
     ports = free(len(live.LINKS))
     try:
         with (boot(args.iso.resolve(), args.uefi, wires=[("listen", port) for port in ports]) as a,
@@ -268,12 +271,14 @@ def main():
             attempt(keys, guests)
             attempt(sessions, guests, "after the setup")
             attempt(give, guests, "Further items, some of them disabled", live.MIXED)
-            attempt(like_the_recording, guests)
+            if not args.skip_reference_comparison:
+                attempt(like_the_recording, guests)
             # The capture needs a TCP connection of its own. On a slow machine the sessions are quiet for these seconds.
             traffic = live.TRAFFIC.replace("a :delay 3s", 'a :do {/tool fetch url="http://10.9.0.2:8899/" keep-result=no} on-error={}\na :delay 1s')
             for name, guest in guests.items():
                 ask(guest, "traffic", lines=spoken(traffic, name))
-            attempt(listings, guests)
+            if not args.skip_reference_comparison:
+                attempt(listings, guests)
             attempt(give, guests, "The port of the 802.1X session is on again", "a /interface ethernet enable ether4")
             for guest in guests.values():
                 guest.reboot()

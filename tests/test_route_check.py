@@ -78,8 +78,98 @@ class Checks(Base):
     def test_a_session_counts_after_it_was_up_once(self):
         watch, item, changed = self.watch(), check.Target(("bfd", *ASKED[1:]), True, 0), []
         for state, up in (("down", True), (None, True), ("up", True), ("down", False), ("up", True), ("down", False), (None, True)):
-            watch.session(item, {("192.0.2.1", "main"): state} if state else {}, changed)
+            watch.session(item, {("192.0.2.1", "main"): {"": state}} if state else {}, changed)
             self.assertEqual(item.up, up, state)
+
+    def test_sessions_on_different_interfaces_do_not_share_a_state(self):
+        watch = self.watch()
+        peers = [{"peer": "fe80::1", "vrf": "default", "interface": dev, "status": state}
+                 for dev, state in (("ether1", "up"), ("ether2", "down"))]
+        with patch("openros_routing._show", return_value={"peers": peers}):
+            sessions = watch.sessions()
+        for dev, up in (("ether1", True), ("ether2", False)):
+            item = check.Target(("bfd", "fe80::1", dev, "main"), True, 0)
+            item.met = True
+            watch.session(item, sessions, [])
+            self.assertEqual(item.up, up, dev)
+
+    def test_sessions_with_the_same_address_in_different_vrfs(self):
+        watch = self.watch()
+        watch.links = {"red": {"kind": "vrf"}, "blue": {"kind": "vrf"}}
+        peers = [{"peer": "192.0.2.1", "vrf": vrf, "interface": "ether1", "status": state}
+                 for vrf, state in (("default", "up"), ("red", "down"), ("blue", "up"))]
+        with patch("openros_routing._show", return_value={"peers": peers}):
+            sessions = watch.sessions()
+        for table, expected in (("main", True), ("red", False), ("blue", True)):
+            item = check.Target(("bfd", "192.0.2.1", "ether1", table), True, 0)
+            item.met = True
+            watch.session(item, sessions, [])
+            self.assertEqual(item.up, expected, table)
+
+    def test_bfd_uses_the_resolved_interface_when_the_route_has_none(self):
+        watch = self.watch()
+        peers = [{"peer": "192.0.2.1", "vrf": "default", "interface": dev, "status": state}
+                 for dev, state in (("ether1", "up"), ("ether2", "down"))]
+        with patch("openros_routing._show", return_value=peers):
+            sessions = watch.sessions()
+        item = check.Target(("bfd", "192.0.2.1", "", "main"), True, 0)
+        item.met = True
+        with patch.object(check, "way", return_value=("ether1", "192.0.2.2")):
+            watch.session(item, sessions, [])
+        self.assertTrue(item.up)
+
+    def test_neighbor_answers_belong_to_the_interface_that_asked(self):
+        for kind, gateway, source, answer in (
+                ("arp", "192.0.2.1", "192.0.2.2", bytes(14)
+                 + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2) + bytes(6)
+                 + bytes([192, 0, 2, 1]) + bytes(10)),
+                ("6", "fe80::1", "fe80::2", b"\x88" + bytes(7) + bytes.fromhex("fe800000000000000000000000000001"))):
+            with self.subTest(kind=kind):
+                watch, numbers = self.watch(), {"ether1": 3, "ether2": 7}
+                sockets = {dev: Mock() for dev in numbers}
+                for dev in numbers:
+                    folder = self.root / dev
+                    folder.mkdir(exist_ok=True)
+                    (folder / "address").write_text("02:00:00:00:00:01")
+                    asked = "arp", gateway, dev, "main"
+                    watch.targets[asked] = check.Target(asked, True, 0)
+                with patch.object(check, "SYS", self.root), \
+                        patch.object(check, "way", side_effect=lambda gateway, dev, *args: (dev, source)), \
+                        patch.object(check.socket, "if_nametoindex", numbers.__getitem__), \
+                        patch.object(watch, "opened", side_effect=lambda kind, dev: sockets[dev]):
+                    for item in watch.targets.values():
+                        item.until = 1
+                        watch.ask(item)
+                    sockets["ether1"].recvfrom.side_effect = [(answer, None), BlockingIOError]
+                    watch.listen((kind, 3), sockets["ether1"])
+                    self.assertEqual([item.heard for item in watch.targets.values()], [True, False])
+                    sockets["ether2"].recvfrom.side_effect = [(answer, None), BlockingIOError]
+                    watch.listen((kind, 7), sockets["ether2"])
+                    self.assertEqual([item.heard for item in watch.targets.values()], [True, True])
+
+    def test_an_unsent_probe_cannot_accept_an_old_answer(self):
+        watch, sock = self.watch(), Mock()
+        asked = "arp", "192.0.2.1", "ether1", "main"
+        item = watch.targets[asked] = check.Target(asked, True, 0)
+        item.until = 1
+        folder = self.root / "ether1"
+        folder.mkdir()
+        (folder / "address").write_text("02:00:00:00:00:01")
+        answer = (bytes(14) + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2) + bytes(6)
+                  + bytes([192, 0, 2, 1]) + bytes(10))
+        with patch.object(check, "SYS", self.root), patch.object(watch, "opened", return_value=sock):
+            for failure in ("route", "send"):
+                with self.subTest(failure=failure):
+                    sock.send.side_effect = None
+                    with patch.object(check, "way", return_value=("ether1", "192.0.2.2")):
+                        watch.ask(item)
+                    item.heard = False
+                    sock.send.side_effect = OSError if failure == "send" else None
+                    with patch.object(check, "way", return_value=None if failure == "route" else ("ether1", "192.0.2.2")):
+                        watch.ask(item)
+                    sock.recvfrom.side_effect = [(answer, None), BlockingIOError]
+                    watch.listen(("arp", 3), sock)
+                    self.assertFalse(item.heard)
 
     def test_answers(self):
         token = bytes(range(8))

@@ -156,6 +156,23 @@ class Client(unittest.TestCase):
         self.assertEqual(client.watched(), set())
 
 
+    def test_two_wans_can_have_the_same_gateway(self):
+        first = {"check": "ping", "gateway": "10.0.0.1", "ways": [[254, "10.0.0.1", 7]],
+                 "routes": [[254, "10.0.0.1", 7]], "status": "bound"}
+        second = {**first, "ways": [[254, "10.0.0.1", 20]], "routes": [[254, "10.0.0.1", 20]]}
+        paths = {dev: client._lease(dev) for dev in ("wan", "backup")}
+        for dev, lease in (("wan", first), ("backup", second)):
+            paths[dev].write_text(json.dumps(lease))
+        asked = ("ping", "10.0.0.1", "wan", "dhcp-client")
+        self.assertIn(asked, client.watched())
+        client.answered(asked, False)
+        self.assertEqual(json.loads(paths["wan"].read_text())["routes"], [])
+        self.assertEqual(json.loads(paths["backup"].read_text()), second)
+        client.answered(asked, True)
+        self.assertEqual(json.loads(paths["wan"].read_text()), first)
+        self.assertEqual(json.loads(paths["backup"].read_text()), second)
+
+
 class Forwarding(unittest.TestCase):
     def test_where_a_record_sends_its_questions(self):
         def plan(target):

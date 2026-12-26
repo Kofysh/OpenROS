@@ -4,6 +4,8 @@
 """The logic behind the firewall, queue and IPv6 windows."""
 import ipaddress
 import json
+import random
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -209,7 +211,76 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(any("del" in call.args for call in self.command.call_args_list))
 
 
+    def test_routes_are_checked_against_the_peer_and_distance(self):
+        events.committed(LEASE)
+        lease = {"address": "2001:db8:5::/56", "server": "srv"}
+        correct = {"dst": lease["address"], "dev": "lan0", "gateway": "fe80::2", "metric": 7}
+        replace = ("ip", "-6", "route", "replace", lease["address"], "via", "fe80::2", "dev", "lan0", "metric", "7", "proto", "dhcp")
+        stale = {**correct, "gateway": "fe80::99", "metric": 9}
+        remove = ("ip", "-6", "route", "del", lease["address"], "via", "fe80::99", "dev", "lan0", "metric", "9", "proto", "dhcp")
+        with patch.object(dhcp6, "_live", return_value=[lease]):
+            for current, expected in (([], [replace]), ([correct], []),
+                                      ([{**correct, "gateway": "fe80::99"}], [replace]),
+                                      ([stale], [replace, remove]), ([correct, stale], [remove]),
+                                      ([{**correct, "dev": "other0"}], [replace])):
+                with self.subTest(current=current):
+                    self.command.reset_mock()
+                    self.command.return_value = json.dumps(current)
+                    events.settle({dhcp6.SERVER: [self.server]})
+                    self.assertEqual([call.args for call in self.command.call_args_list[1:]], expected)
+            self.command.reset_mock()
+            self.command.side_effect = [json.dumps([stale]), ValueError("cannot install route")]
+            events.settle({dhcp6.SERVER: [self.server]})
+            self.assertEqual([call.args for call in self.command.call_args_list[1:]], [replace])
+
+
 class ClientTest(unittest.TestCase):
+    def test_option_count_limit(self):
+        data = client.option(100, b"")
+        self.assertEqual(client.parse(data * 128), {100: [b""] * 128})
+        for malformed in (data * 129, data * 127 + struct.pack("!HH", 100, 1), data * 128 + b"\0"):
+            with self.subTest(size=len(malformed)), self.assertRaises(ValueError):
+                client.parse(malformed)
+
+    def test_option_parser_with_bounded_random_inputs(self):
+        rng = random.Random(52)
+        for _ in range(250):
+            options = [(rng.randrange(65536), rng.randbytes(rng.randrange(16))) for _ in range(rng.randrange(129))]
+            data = b"".join(client.option(code, value) for code, value in options)
+            expected = {}
+            for code, value in options:
+                expected.setdefault(code, []).append(value)
+            self.assertEqual(client.parse(data), expected)
+            if data:
+                with self.assertRaises(ValueError):
+                    client.parse(data + b"\0")
+            malformed = rng.randbytes(rng.randrange(256))
+            try:
+                result = client.parse(malformed)
+            except ValueError:
+                continue
+            self.assertEqual(sum(4 + len(value) for values in result.values() for value in values), len(malformed))
+
+    def test_preferred_lifetimes_start_when_the_reply_arrives(self):
+        ids = {3: 1, 25: 2}
+        cfg = {"request": "address,prefix", "pool-prefix-length": 64}
+        for address_lifetimes, prefix_lifetimes in (((30, 60), (1800, 3600)), ((1800, 3600), (30, 60)), ((10, 60), (20, 120))):
+            with self.subTest(address=address_lifetimes, prefix=prefix_lifetimes):
+                values = {3: [struct.pack("!III", 1, 0, 0) + client.option(5, struct.pack("!16sII", ipaddress.IPv6Address("2001:db8::1").packed, *address_lifetimes))],
+                          25: [struct.pack("!III", 2, 0, 0) + client.option(26, struct.pack("!IIB16s", *prefix_lifetimes, 56, ipaddress.IPv6Address("2001:db8:5::").packed))]}
+                with patch.object(client, "clock", return_value=1000):
+                    lease = client.lease_from(cfg, values, ids)
+                instance = client.Client.__new__(client.Client)
+                instance.lease, instance.duid = lease, b"id"
+                with tempfile.TemporaryDirectory() as folder:
+                    instance.path = Path(folder) / "status.json"
+                    instance.report("bound")
+                    status = json.loads(instance.path.read_text())
+                expiry = 1000 + min(address_lifetimes[1], prefix_lifetimes[1])
+                for field, lifetimes in (("address", address_lifetimes), ("prefix", prefix_lifetimes)):
+                    self.assertEqual(status[field + "-expiry"], expiry)
+                    self.assertEqual(status[field + "-preferred-until"], min(expiry, 1000 + lifetimes[0]))
+
     def test_identity_from_the_settings(self):
         self.assertEqual(data.in_hex(client.own_duid({"interface": "wan", "custom-client-duid": "00:03:00:01:02:00:00:00:00:01"}).hex()),
                          "0x00030001020000000001")
@@ -223,6 +294,17 @@ class ClientTest(unittest.TestCase):
             with patch.object(dns, "FOLDER", folder / "none"), patch.object(dns, "DHCP6", folder):
                 self.assertNotIn("2001:db8::54", dns.servers())
                 self.assertNotIn("fe80::1", dns.servers())
+
+    def test_an_unusable_dns_server_does_not_hide_the_other_one(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            with patch.object(dns, "FOLDER", folder / "none"), patch.object(dns, "DHCP6", folder), \
+                    patch.object(dns.socket, "if_nametoindex", return_value=7), \
+                    patch("openros_ipsec_dns.learned", return_value=([], [])):
+                for servers in ("fe80::1 2001:db8::53", "2001:db8::53 ff02::1", "junk 2001:db8::53"):
+                    with self.subTest(servers=servers):
+                        (folder / "wan").write_text(f"7 {servers}\n")
+                        self.assertEqual(dns.servers(), ["2001:db8::53"])
 
     def test_hidden_fields_of_a_request_do_not_count(self):
         with patch.object(data, "answered") as answered:

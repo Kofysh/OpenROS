@@ -3,6 +3,10 @@
 # https://github.com/PawanOsman/OpenROS
 """The records of /ip dns static, their order, and the settings of /ip dns."""
 import json
+import ipaddress
+import random
+import socket
+import struct
 from importlib.util import find_spec
 from pathlib import Path
 import re
@@ -21,6 +25,29 @@ import openros_firewall as firewall  # noqa: E402
 import openros_ipv6 as ipv6  # noqa: E402
 import openros_network as net  # noqa: E402
 import openros_resolver as resolver  # noqa: E402
+import openros_rdnss as rdnss
+
+
+class AdvertisedServers(unittest.TestCase):
+    def test_short_and_malformed_router_advertisement_options(self):
+        def frame(options):
+            header = struct.pack("=IHHII", 32 + len(options), rdnss.RTM_NEWNDUSEROPT, 0, 0, 0)
+            message = struct.pack("=BBHiBB", socket.AF_INET6, 0, len(options), 7, 134, 0) + bytes(6)
+            return header + message + options
+
+        address = ipaddress.IPv6Address("2001:db8::53").packed
+        valid = frame(struct.pack("!BBHI", 25, 3, 0, 60) + address)
+        self.assertEqual(list(rdnss._options(valid)), [(7, "2001:db8::53", 60, False)])
+        for size in range(len(valid)):
+            self.assertEqual(list(rdnss._options(valid[:size])), [])
+        rng = random.Random(21)
+        for _ in range(250):
+            options = rng.randbytes(rng.randrange(128))
+            for index, value, lifetime, domain in rdnss._options(frame(options)):
+                self.assertEqual(index, 7)
+                self.assertGreaterEqual(lifetime, 0)
+                if not domain:
+                    ipaddress.IPv6Address(value)
 
 
 def table(*rows, forwarders=()):
@@ -145,6 +172,17 @@ class Answers(unittest.TestCase):
                         patch.object(cache.learned, "current", return_value=()):
                     reply = dns.message.from_wire(cache.resolve(question, False))
                     self.assertEqual((asked, reply.rcode() == dns.rcode.NXDOMAIN), (wanted, not wanted))
+
+    def test_shared_address_space_can_have_local_dns_servers(self):
+        self.assertTrue(static.private("1.0.64.100.in-addr.arpa", "PTR"))
+        servers = ["100.63.255.255", "100.64.0.53", "100.127.255.254", "100.128.0.1",
+                   "10.0.0.53", "fd00::53", "8.8.8.8"]
+        self.assertEqual(static.nearby(servers), ["100.64.0.53", "100.127.255.254", "10.0.0.53", "fd00::53"])
+
+    def test_forwarders_reject_equivalent_ipv6_addresses(self):
+        self.assertEqual(resolver._servers("2001:0DB8::53,192.0.2.53"), ["2001:db8::53", "192.0.2.53"])
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            resolver._servers("2001:db8::53,2001:0db8:0:0:0:0:0:0053")
 
     def test_the_hosts_file(self):
         rows = static.Table(static.hosts("127.0.0.1 localhost openros # x\n::1 localhost\nbad line\n\n"))

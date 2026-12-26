@@ -3,6 +3,7 @@
 # https://github.com/PawanOsman/OpenROS
 """M2 codec, field translation, cursor and object tests without network access."""
 import json
+import random
 from pathlib import Path
 import sys
 import unittest
@@ -29,6 +30,19 @@ class WinBoxObjects(unittest.TestCase):
         for damaged in (encoded[:-1], encoded + b"\x00", b"M2\x01"):
             with self.assertRaises(ValueError):
                 M2.parse(damaged)
+
+    def test_codec_with_random_and_damaged_messages(self):
+        rng = random.Random(89)
+        for _ in range(250):
+            message = M2().add(T_DWORD, 1, rng.randrange(2**32)).add(T_STRING, 2, rng.randbytes(rng.randrange(300)))
+            encoded = message.serialize()
+            self.assertEqual(M2.parse(encoded).serialize(), encoded)
+            for data in (encoded[:-1], b"M2" + rng.randbytes(rng.randrange(128))):
+                try:
+                    parsed = M2.parse(data)
+                except ValueError:
+                    continue
+                self.assertEqual(M2.parse(parsed.serialize()).serialize(), parsed.serialize())
 
     def test_ipv4_and_netmask_byte_order(self):
         obj = wb.network(M2(), 1, 3, "192.0.2.3/24")
