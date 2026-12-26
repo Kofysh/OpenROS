@@ -202,6 +202,7 @@ class Work(Case):
                 self.assertTrue(client.sendcmd("RETR hello.txt").startswith("150"))
                 self.assertEqual(line.recv(100), b"hello\n")
             client.voidresp()
+
     def test_active_connections_in_both_forms(self):
         client = self.client("admin")
         client.set_pasv(False)

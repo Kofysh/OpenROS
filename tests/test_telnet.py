@@ -80,7 +80,7 @@ class Sessions(unittest.TestCase):
         for owner, name, value in (
                 (openros_accounts, "USERS", self.users), (accounts, "LOGINS", self.folder / "logins.json"),
                 (accounts, "PRESENT", self.folder / "sessions"), (sign_in, "COUNTS", self.folder / "counts.json"),
-                (sign_in, "say", lambda level, text: self.said.append(text)),
+                (sign_in, "say", lambda level, text: self.said.append(text)), (sign_in, "SAID", [None]),
                 (telnet.pwd, "getpwuid", lambda number: type("Root", (), {"pw_dir": folder.name, "pw_shell": "/bin/sh", "pw_name": "root"})),
                 (telnet.time, "sleep", lambda seconds: None)):
             self.enterContext(patch.object(owner, name, value))

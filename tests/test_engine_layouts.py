@@ -129,6 +129,7 @@ class RecordedLayouts(unittest.TestCase):
                 with self.subTest(menu=name), self.machine.state() as data:
                     self.assertEqual(self.machine.commands_for(name, data, False), [])
 
+
 class Layouts(unittest.TestCase):
     def test_the_model_reports_nothing_about_the_router(self):
         given = {}

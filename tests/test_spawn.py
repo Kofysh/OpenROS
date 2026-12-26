@@ -188,6 +188,7 @@ class SpawnTests(unittest.TestCase):
         self.assertEqual([d.stdout for d in done], [f"{n}\n" for n in range(20)])
         self.assertLess(time.monotonic() - begun, 6)  # One after the other takes ten.
         self.assertEqual(self.number(), self.pid)
+
     def test_ended_commands_are_collected(self):
         try:
             self.children()
