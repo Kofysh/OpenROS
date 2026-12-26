@@ -155,6 +155,7 @@ class Target:
         self.token = os.urandom(8)
         self.sequence, self.missed, self.due, self.until, self.heard = 0, 0, now, None, False
         self.up = up
+        self.asked, self.probe = "", None
         # A BFD session that has never been up says nothing about the gateway.
         self.met = not up
 
@@ -250,15 +251,24 @@ class Watch:
             changed.append(item)
 
     def sessions(self):
-        """{(peer, VRF): state} of FRR's BFD sessions."""
+        """{(peer, VRF): {interface: state}} of FRR's BFD sessions."""
         import openros_routing
         peers = openros_routing._show("bfdd", "show bfd peers json")
-        return {(row.get("peer"), "main" if row.get("vrf", "default") == "default" else row["vrf"]): row.get("status")
-                for row in (peers.get("peers", []) if isinstance(peers, dict) else peers)}
+        found = {}
+        for row in peers.get("peers", []) if isinstance(peers, dict) else peers:
+            vrf = row.get("vrf") or "default"
+            key = row.get("peer", row.get("peer-address")), "main" if vrf == "default" else vrf
+            found.setdefault(key, {})[row.get("interface") or ""] = row.get("status")
+        return found
 
     def session(self, item, sessions, changed):
         table = item.table if self.links.get(item.table, {}).get("kind") == "vrf" else "main"
-        state = sessions.get((item.gateway, table))
+        peers = sessions.get((item.gateway, table), {})
+        device = item.device
+        if not device and any(peers):
+            found = way(item.gateway, "", item.table, self.links)
+            device = found[0] if found else ""
+        state = peers.get(device, peers.get(""))
         up = state != "down" or not item.met
         item.met = state == "up" or item.met and state is not None
         if up != item.up:
@@ -322,13 +332,13 @@ class Watch:
         return self.sockets[key]
 
     def ask(self, item):
+        item.probe = None
         gateway = item.gateway or peer(item.device)
         found = way(gateway, item.device, item.table, self.links) if gateway else None
         item.sequence = item.sequence + 1 & 0xFFFF
         if not found:
             return
         device, source = found
-        item.asked = gateway
         six = ":" in gateway
         kind = "6" if six else "arp" if item.method == "arp" else "4"
         try:
@@ -353,6 +363,7 @@ class Watch:
                 else:
                     head = head[:2] + struct.pack("!H", checksum(head + item.token)) + head[4:]
                     sock.sendto(head + item.token, (gateway, 0))
+            item.asked, item.probe = gateway, sock
         except (OSError, ValueError):
             pass
 
@@ -368,7 +379,7 @@ class Watch:
                 return
             answer = self.read(key[0], data, sender)
             for item in self.targets.values() if answer else ():
-                if item.until is not None and (item.method, getattr(item, "asked", ""), *(
+                if item.until is not None and item.probe is sock and (item.method, item.asked, *(
                         (item.token, item.sequence) if item.method == "ping" else ())) == answer:
                     item.heard = True
 

@@ -73,10 +73,15 @@ def servers():
                 continue
             with path.open(encoding="ascii") as stream:
                 index, *found = stream.read(128).split()
-            if found and socket.if_nametoindex(path.name) == int(index):
-                result.extend(_address(value) for value in found[:2])
+            if not found or socket.if_nametoindex(path.name) != int(index):
+                continue
         except (OSError, ValueError):
             continue
+        for value in found[:2]:
+            try:
+                result.append(_address(value))
+            except ValueError:
+                continue
     from openros_ipsec_dns import learned
     only, more = learned()
     return list(dict.fromkeys(only + result + more))

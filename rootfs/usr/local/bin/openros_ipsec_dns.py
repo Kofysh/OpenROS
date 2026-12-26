@@ -43,8 +43,13 @@ def learned():
         try:
             if NAME.fullmatch(path.name):
                 way, owner, *found = path.read_text(encoding="ascii")[:512].split()
-                if owner == _process(owner.partition(".")[0]):
-                    result[way] += [_address(value) for value in found[:4]]
+                if way not in result or owner != _process(owner.partition(".")[0]):
+                    continue
+                for value in found[:4]:
+                    try:
+                        result[way].append(_address(value))
+                    except ValueError:
+                        continue
         except (OSError, ValueError, KeyError):
             continue
     return tuple(list(dict.fromkeys(result[way])) for way in reversed(WAYS))

@@ -91,6 +91,8 @@ def _servers(value):
         if "%" in token or addr.is_multicast or addr.is_unspecified or addr.is_loopback or getattr(addr, "ipv4_mapped", None):
             raise ValueError("Use a unicast upstream IP")
         result.append(str(addr))
+    if len(result) != len(set(result)):
+        raise ValueError("Use distinct DNS server addresses")
     return result
 
 

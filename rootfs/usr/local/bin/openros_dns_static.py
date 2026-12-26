@@ -399,7 +399,8 @@ def private(name, kind):
 
 def nearby(servers):
     """The servers with an address of a private network. Such a server can know the names of the network."""
-    return [server for server in servers if ipaddress.ip_address(server).is_private]
+    shared = ipaddress.IPv4Network("100.64.0.0/10")
+    return [server for server in servers if (address := ipaddress.ip_address(server)).is_private or address in shared]
 
 
 class Table:

@@ -103,13 +103,22 @@ def settle(tables):
             elif row["distance"] != owner.get("route-distance", 1):
                 _drop(rows, block)
                 rows[block] = {**row, "distance": owner.get("route-distance", 1)}
-        found = {(item["dst"], item.get("dev")) for item in json.loads(command("ip", "-6", "-j", "route", "show", "proto", METHOD))}
+        found = {}
+        for item in json.loads(command("ip", "-6", "-j", "route", "show", "proto", METHOD)):
+            if "gateway" in item and "metric" in item:
+                found.setdefault((item["dst"], item.get("dev")), set()).add((item["gateway"], item["metric"]))
         for block, row in rows.items():
-            if row["route"] and (block, row["interface"]) not in found:
-                try:
+            if not row["route"]:
+                continue
+            existing = found.get((block, row["interface"]), set())
+            try:
+                if (row["client"], row["distance"]) not in existing:
                     _route("replace", block, row)
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    pass  # the interface is down
+                for gateway, distance in sorted(existing):
+                    if distance != row["distance"]:
+                        _route("del", block, {**row, "client": gateway, "distance": distance})
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
 
 
 def _lists():

@@ -56,6 +56,8 @@ def parse(data):
             break
         values.setdefault(code, []).append(data[offset:offset + size])
         offset += size
+        if offset == len(data):
+            return values
     raise ValueError("invalid DHCPv6 options")
 
 
@@ -239,10 +241,13 @@ class Client:
             for key in ("prefix", "address", "server", "dns-servers", "downstream-address"):
                 if key in self.lease:
                     data[key] = self.lease[key]
-            for key in ("prefix", "address"):
-                if key in data:
-                    data[key + "-expiry"] = self.lease["expiry"]
-                    data[key + "-preferred-until"] = self.lease["expiry"] - self.lease[key + "-valid"] + self.lease[key + "-preferred"]
+            assigned = [key for key in ("prefix", "address") if key in data]
+            if assigned:
+                expiry = self.lease["expiry"]
+                received = expiry - min(self.lease[key + "-valid"] for key in assigned)
+                for key in assigned:
+                    data[key + "-expiry"] = expiry
+                    data[key + "-preferred-until"] = min(expiry, received + self.lease[key + "-preferred"])
         atomic(self.path, json.dumps(data))
 
     def begin(self, phase):

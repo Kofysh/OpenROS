@@ -69,6 +69,8 @@ def _search_names(data):
 
 
 def _options(frame):
+    if len(frame) < 32:
+        return
     length, kind = struct.unpack_from("=IH", frame)
     if kind != RTM_NEWNDUSEROPT or not 32 <= length <= len(frame):
         return
