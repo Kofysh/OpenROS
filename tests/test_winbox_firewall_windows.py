@@ -281,6 +281,45 @@ class ClientTest(unittest.TestCase):
                     self.assertEqual(status[field + "-expiry"], expiry)
                     self.assertEqual(status[field + "-preferred-until"], min(expiry, 1000 + lifetimes[0]))
 
+    def test_failed_route_deletion_is_retried(self):
+        instance = client.Client.__new__(client.Client)
+        instance.dev, instance.cfg = "wan", {"add-default-route": False}
+        route = ("fe80::1", 254, 1)
+        instance.gateways = {route}
+        with patch.object(client, "_ip", side_effect=[OSError("temporary failure"), ""]) as operation:
+            instance.route(None)
+            self.assertEqual(instance.gateways, {route})
+            instance.route(None)
+            self.assertEqual(instance.gateways, set())
+            self.assertEqual(operation.call_count, 2)
+
+    def test_default_routes_follow_the_interface_vrf_and_unique_tables(self):
+        instance = client.Client.__new__(client.Client)
+        instance.dev, instance.gateways = "wan", set()
+        instance.cfg = {"add-default-route": True, "default-route-tables": "default:5,main:7,isp:9"}
+        known = {"main": (0, 254), "isp": (65, 1234)}
+        with patch.object(client, "routing_tables", return_value=known), patch.object(client, "_ip") as operation, \
+                patch.object(client, "network", return_value={"links": {"vrf1": {"kind": "vrf", "table": "1001"}}}), \
+                patch.object(client.os.path, "realpath", return_value="/sys/class/net/vrf1"):
+            instance.route("fe80::1")
+            self.assertEqual(instance.gateways, {("fe80::1", 1001, 5), ("fe80::1", 254, 7), ("fe80::1", 1234, 9)})
+            self.assertEqual(operation.call_count, 3)
+        instance.gateways = set()
+        with patch.object(client, "routing_tables", return_value=known), patch.object(client, "_ip") as operation, \
+                patch.object(client, "network", return_value={"links": {}}), \
+                patch.object(client.os.path, "realpath", return_value="/sys/class/net/wan/master"):
+            instance.route("fe80::1")
+            self.assertEqual(instance.gateways, {("fe80::1", 254, 5), ("fe80::1", 1234, 9)})
+            self.assertEqual(operation.call_count, 2)
+
+    def test_a_routing_table_can_only_be_named_once(self):
+        for invalid in ("main,main:5", "isp:8,isp:9", "main:0", "main:256"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                edge._client({"interface": "wan", "default-route-tables": invalid})
+        row = {"interface": "wan", "default-route-tables": "main:5,isp:7"}
+        edge._client(row)
+        self.assertEqual(row["default-route-tables"], "main:5,isp:7")
+
     def test_identity_from_the_settings(self):
         self.assertEqual(data.in_hex(client.own_duid({"interface": "wan", "custom-client-duid": "00:03:00:01:02:00:00:00:00:01"}).hex()),
                          "0x00030001020000000001")

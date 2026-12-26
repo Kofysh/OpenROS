@@ -434,6 +434,12 @@ class ScriptTests(unittest.TestCase):
                 wrong.append((line, answer, said))
         self.assertEqual((wrong[:10], self.commands), ([], []))
 
+    def test_menu_depth_is_bounded(self):
+        for source in ("foo bar\n" * 100, "/" + "/".join(["foo"] * 65)):
+            with self.subTest(source=source[:30]), self.assertRaisesRegex(script.LimitError, "menu depth limit exceeded"):
+                script.validate(source)
+        script.validate("/ip address\n..\n/\n" * 100)
+
     def test_no_source_keeps_the_parser_busy(self):
         """The longest text a script may have, nested or repeated as deep as it goes, is read or refused at once."""
         size = 60000

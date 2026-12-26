@@ -5,6 +5,7 @@
 from importlib.util import find_spec
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import tempfile
 import time
@@ -18,13 +19,14 @@ import openros_crl as crl  # noqa: E402
 import openros_enroll as enroll  # noqa: E402
 import openros_provider as provider  # noqa: E402
 import openros_scep as scep  # noqa: E402
+import openros_scep_issuer as issuer  # noqa: E402
 import openros_scep_web as web  # noqa: E402
 
 PATH = "/scep/lab"
 URL = "http://192.0.2.1" + PATH
 
 
-@unittest.skipUnless(os.access("/run", os.W_OK) and find_spec("asn1crypto"), "needs /run and the packages of the image")
+@unittest.skipUnless(find_spec("asn1crypto"), "needs the packages of the image")
 class Server(unittest.TestCase):
     def setUp(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -34,6 +36,20 @@ class Server(unittest.TestCase):
                 (provider, "RUN", folder), (provider, "worker", lambda *args: None),
                 (scep, "_reach", lambda: "listening"), (scep, "_active", scep._configured)):
             self.enterContext(patch.object(module, name, value))
+        temporary = SimpleNamespace(TemporaryDirectory=lambda **kwargs: tempfile.TemporaryDirectory(**{**kwargs, "dir": folder}))
+        for module in (scep, enroll, issuer):
+            self.enterContext(patch.object(module, "tempfile", temporary))
+        lstat = Path.lstat
+
+        def owned(path, *args, **kwargs):
+            info = lstat(path, *args, **kwargs)
+            if path.is_relative_to(folder / "certs") and info.st_uid == os.getuid():
+                fields = list(info)
+                fields[4] = 0
+                return os.stat_result(fields)
+            return info
+
+        self.enterContext(patch.object(Path, "lstat", owned))
         self.enterContext(patch.object(store, "serving", lambda work: work))
         self.enterContext(patch("openros_listeners.ready"))
         self.enterContext(patch.object(enroll, "scep_send", self.answer))

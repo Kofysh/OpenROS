@@ -3,6 +3,8 @@ name: Network tests
 "on":
   push:
   pull_request:
+  schedule:
+    - cron: "30 3 * * 1"
   workflow_dispatch:
     inputs:
       run_iso:
@@ -24,10 +26,10 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-cryptography python3-dnspython python3-nacl python3-yaml
+          sudo apt-get install -y --no-install-recommends python3-asn1crypto python3-cryptography python3-dnspython python3-nacl python3-yaml
       - name: Run network and management regression tests
         run: |
-          PYTHONPATH=tests python3 -B -m unittest \
+          PYTHONPATH=tests /usr/bin/python3 -B -m unittest \
             test_route_check test_dhcp test_dhcp6_queues \
             test_winbox_firewall_windows test_engine_vpn.AssignedServers \
             test_dns_static test_dns_lists test_routing_rules \
@@ -36,10 +38,13 @@ jobs:
             test_management.ManagementTests.test_csrf_and_command_authorization \
             test_management.ManagementTests.test_other_origins_get_no_permission \
             test_management.ManagementTests.test_unauthenticated_wire_commands_rejected \
-            test_access test_winbox_session
+            test_access test_winbox_session \
+            test_script test_winbox_forms test_webfig.Client test_scep_web \
+            test_firewall test_firewall_matchers test_engine_vpn.Prefixes \
+            test_engine_vpn.Sealed test_engine_vpn.Pseudowires
 
   iso:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_iso
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_iso)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:

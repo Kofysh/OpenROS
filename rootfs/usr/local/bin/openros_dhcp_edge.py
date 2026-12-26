@@ -141,10 +141,17 @@ def _client(row):
     if "default-route-distance" in row:
         number(row["default-route-distance"], 1, 255)
     if "default-route-tables" in row:
-        for part in members(row["default-route-tables"], str, 16):
+        places = members(row["default-route-tables"], str, 16)
+        seen = set()
+        for part in places:
             table, _, distance = part.partition(":")
-            if not label(table) or distance and not number(distance, 1, 255):
-                raise ValueError("expected routing tables, each as table or table:distance")
+            label(table)
+            if distance:
+                number(distance, 1, 255)
+            if table in seen:
+                raise ValueError("Name each routing table once")
+            seen.add(table)
+        row["default-route-tables"] = ",".join(places)
     if "custom-client-duid" in row:
         row["custom-client-duid"] = server6._duid(row["custom-client-duid"])
     if "dhcp-options" in row:
