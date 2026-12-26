@@ -16,9 +16,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "rootfs/usr/local/bin"))
 import openros_engine as engine
 
-STATE = json.loads((HERE.parent / "docs/reference/state-7.24.8.json").read_text(encoding="utf-8"))["menus"]
-# What two linked routers at work listed: tools/reference_live.py. A + stands for items of more kinds, some of them disabled.
-LIVE = json.loads((HERE.parent / "docs/reference/live-7.24.8.json").read_text(encoding="utf-8"))["menus"]
+def recording(name):
+    return json.loads((HERE.parent / f"docs/reference/{name}-7.24.8.json").read_text(encoding="utf-8"))["menus"]
+
+
 # Why a listing or an export is not the recorded one. An entry that no longer differs fails the test.
 NOTICE = "the reference adds a notice of its own, whose text is not copied"
 OTHER = "the listing shows values that the recorded rows do not have"
@@ -46,9 +47,9 @@ WORKING = {
 }
 
 
-def store(name, recorded=None):
+def store(name, recorded):
     rows = []
-    for row in (STATE.get(name, {}).get("rows") if recorded is None else recorded) or []:
+    for row in recorded or []:
         rows.append({key: value for key, value in row.items() if key != ".id"})
         if ".id" in row:
             rows[-1]["_id"] = row[".id"]
@@ -63,17 +64,21 @@ def text(value):
     return "\n".join(line for line in lines if not line.startswith("#")).strip("\n")
 
 
-class Layouts(unittest.TestCase):
+class RecordedLayouts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        try:
+            cls.state = recording("state")
+        except FileNotFoundError as error:
+            raise unittest.SkipTest(f"Reference recording unavailable: {error.filename}") from None
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
-        cls.machine = engine.Engine({name: store(name) for name in engine.menus()}, path=Path(folder.name) / "engine.json",
+        cls.machine = engine.Engine({name: store(name, cls.state.get(name, {}).get("rows")) for name in engine.menus()}, path=Path(folder.name) / "engine.json",
                                     version="RouterOS 7.24.8")
 
     def compare(self, kind, words, known):
         checked = 0
-        for name, recorded in STATE.items():
+        for name, recorded in self.state.items():
             if recorded.get(kind) is None or "<varies>" in recorded[kind]:
                 continue
             checked += 1
@@ -89,12 +94,16 @@ class Layouts(unittest.TestCase):
         self.compare("print", ["print"], LISTINGS)
 
     def test_listings_of_working_routers(self):
+        try:
+            live = recording("live")
+        except FileNotFoundError as error:
+            self.skipTest(f"Reference recording unavailable: {error.filename}")
         same, unlike = 0, {(name, kind) for name, kinds in WORKING.items() for kind in kinds}
         for router in ("a", "b", "a+", "b+"):
             with tempfile.TemporaryDirectory() as folder:
-                machine = engine.Engine({name: store(name, LIVE.get(name, {}).get(router, {}).get("rows", [])) for name in engine.menus()},
+                machine = engine.Engine({name: store(name, live.get(name, {}).get(router, {}).get("rows", [])) for name in engine.menus()},
                                         path=Path(folder) / "engine.json", version="RouterOS 7.24.8")
-                for name, found in LIVE.items():
+                for name, found in live.items():
                     for kind in ("print", "detail"):
                         # A listing that never came out the same twice does not go with its rows.
                         if router not in found or found[router].get("moving"):
@@ -120,6 +129,7 @@ class Layouts(unittest.TestCase):
                 with self.subTest(menu=name), self.machine.state() as data:
                     self.assertEqual(self.machine.commands_for(name, data, False), [])
 
+class Layouts(unittest.TestCase):
     def test_the_model_reports_nothing_about_the_router(self):
         given = {}
         for path in (HERE.parent / "tools/layout").glob("*.json"):

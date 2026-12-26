@@ -92,6 +92,9 @@ class ManagementTests(unittest.TestCase):
         mock = patch.object(engine_menus.System, "interfaces", return_value=links)
         mock.start()
         self.addCleanup(mock.stop)
+        self.enterContext(patch("openros_interfaces.view", return_value=([
+            {"name": "lo", "kind": "loopback", "mtu": 65536, "disabled": False, "running": True}
+        ], {})))
 
     def http(self, method, path, payload=None, *, auth=True, csrf=True, origin=None, more=(), kind="application/json"):
         body = payload if isinstance(payload, bytes) else json.dumps(payload).encode() if payload is not None else b""

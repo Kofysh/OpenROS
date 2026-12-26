@@ -408,7 +408,8 @@ class Interfaces(unittest.TestCase):
         for file in (mpls.SYS / "conf/eth1/input", mpls.SYS / "platform_labels", mpls.SYS / "conf/eth2/input"):
             file.write_text("0\n")
         (mpls.SYS / "conf/eth1/input").unlink()
-        with patch.object(routing, "_running", lambda name: False), patch.object(mpls.bgp, "boot", lambda: None):
+        with (patch.object(routing, "_running", lambda name: False), patch.object(mpls.bgp, "boot", lambda: None),
+              patch.object(mpls, "_dump", return_value=[])):
             mpls.boot()
         self.assertEqual((self.on(), (mpls.SYS / "platform_labels").read_text().strip()), (["eth2"], "1048575"))
 

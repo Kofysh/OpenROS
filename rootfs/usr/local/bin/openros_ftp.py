@@ -425,11 +425,19 @@ class Session:
 
     def listen(self):
         self.close()
-        self.door = self.bound()
-        steps, count = only(self.address)
-        self.door.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER, struct.pack("HP", count, ctypes.addressof(steps)))
-        self.door.listen(1)
-        return self.door.getsockname()
+        door = None
+        try:
+            door = self.bound()
+            steps, count = only(self.address)
+            door.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER, struct.pack("HP", count, ctypes.addressof(steps)))
+            door.listen(1)
+            address = door.getsockname()
+        except OSError:
+            if door is not None:
+                door.close()
+            raise Refusal(425, "The data connection could not be opened") from None
+        self.door = door
+        return address
 
     def do_PASV(self, rest):
         address, port = self.listen()

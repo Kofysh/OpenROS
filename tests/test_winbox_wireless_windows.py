@@ -279,6 +279,11 @@ class Networks(unittest.TestCase):
 
 
 class QuickModes(unittest.TestCase):
+    def test_unavailable_radios_leave_quick_modes_empty(self):
+        with patch("openros_ports.radios", side_effect=FileNotFoundError):
+            self.assertEqual(presets.modes(), [])
+
+
     def test_a_radio_for_each_band(self):
         both, low = {"bands": ["2ghz", "5ghz"]}, {"bands": ["2ghz"]}
         rows = [{"name": "wifi1"}, {"name": "wifi2"}]

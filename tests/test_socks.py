@@ -81,9 +81,15 @@ class Socksify(unittest.IsolatedAsyncioTestCase):
             door.close()
 
     async def answer(self, reader, writer):
-        writer.write(b"echo " + await reader.read(100))
-        writer.write_eof()
-        writer.close()
+        try:
+            data = await reader.read(100)
+            if data:
+                writer.write(b"echo " + data)
+                writer.write_eof()
+        finally:
+            writer.close()
+            with contextlib.suppress(ConnectionError):
+                await writer.wait_closed()
 
     async def listen(self, serve):
         door = await asyncio.start_server(serve, "127.0.0.1", 0)
@@ -105,11 +111,16 @@ class Socksify(unittest.IsolatedAsyncioTestCase):
 
     async def ask(self, port, text=b"hello"):
         reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5)
-        writer.write(text)
-        writer.write_eof()
-        with contextlib.suppress(ConnectionError):
-            return await asyncio.wait_for(reader.read(), 10)
-        return b""
+        try:
+            writer.write(text)
+            writer.write_eof()
+            with contextlib.suppress(ConnectionError):
+                return await asyncio.wait_for(reader.read(), 10)
+            return b""
+        finally:
+            writer.close()
+            with contextlib.suppress(ConnectionError):
+                await writer.wait_closed()
 
     async def through(self, server, **more):
         """One connection through a server. The server is on this host, so its address stands for one elsewhere."""
@@ -154,14 +165,17 @@ class Socksify(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SOCKS5 server itself", service.status["faults"]["*1"])
 
     async def test_a_port_in_use_stops_only_its_item(self):
-        good, bad = self.item(name="good"), self.item(name="bad")
-        with socket.create_server(("0.0.0.0", bad["port"])):
-            service = await self.start(bad, good)
-            self.assertEqual(list(service.status["faults"]), ["*1"])
-            (await asyncio.open_connection("127.0.0.1", good["port"]))[1].close()
-        await service.follow()
-        self.assertEqual((service.status["faults"], service.missing), ({}, []))
-        (await asyncio.open_connection("127.0.0.1", bad["port"]))[1].close()
+        _, port = await self.listen(Server(self.echo))
+        good, bad = (self.item(name=name, **{"socks5-server": "127.0.0.1", "socks5-port": port})
+                     for name in ("good", "bad"))
+        with patch.object(socks, "_outside", return_value=True):
+            with socket.create_server(("0.0.0.0", bad["port"])):
+                service = await self.start(bad, good)
+                self.assertEqual(list(service.status["faults"]), ["*1"])
+                self.assertEqual(await self.ask(good["port"]), b"echo hello")
+            await service.follow()
+            self.assertEqual((service.status["faults"], service.missing), ({}, []))
+            self.assertEqual(await self.ask(bad["port"]), b"echo hello")
 
     async def test_the_service_of_this_router_works_as_before(self):
         row = {"name": "me", "password": SECRET}

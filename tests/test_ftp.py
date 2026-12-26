@@ -3,6 +3,8 @@
 # https://github.com/PawanOsman/OpenROS
 """The FTP server: who gets in, that no name leads out of the file area, and that it attacks nobody for a client."""
 import contextlib
+import ctypes
+import errno
 import ftplib
 import importlib.machinery
 import importlib.util
@@ -17,7 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 BIN = Path(__file__).resolve().parents[1] / "rootfs/usr/local/bin"
 sys.path.insert(0, str(BIN))
@@ -75,6 +77,16 @@ class Case(unittest.TestCase):
         self.port, self.ended = self.door.getsockname()[1], []
         threading.Thread(target=self.serve, daemon=True).start()
 
+    def require_passive(self):
+        steps, count = ftp.only("127.0.0.1")
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as door:
+            try:
+                door.setsockopt(socket.SOL_SOCKET, ftp.SO_ATTACH_FILTER, struct.pack("HP", count, ctypes.addressof(steps)))
+            except OSError as error:
+                if error.errno in (errno.EPERM, errno.EACCES, errno.ENOPROTOOPT, errno.EOPNOTSUPP):
+                    self.skipTest("Kernel socket filters unavailable")
+                raise
+
     def serve(self):
         while True:
             try:
@@ -127,9 +139,25 @@ class Case(unittest.TestCase):
             threading.Event().wait(.02)
 
 
+class PassiveListener(unittest.TestCase):
+    def test_a_filter_failure_closes_the_socket(self):
+        session = ftp.Session(Mock(), "127.0.0.1")
+        door = Mock()
+        door.setsockopt.side_effect = PermissionError("filter")
+        with patch.object(session, "bound", return_value=door):
+            with self.assertRaises(ftp.Refusal) as caught:
+                session.listen()
+        self.assertEqual(caught.exception.args[0], 425)
+        door.close.assert_called_once_with()
+        door.listen.assert_not_called()
+        self.assertIsNone(session.door)
+        self.assertIsNone(session.target)
+
+
 class Work(Case):
     def test_a_client_lists_reads_and_changes_files(self):
         client = self.client("admin")
+        client.set_pasv(False)
         self.assertEqual(client.pwd(), "/")
         self.assertEqual(client.nlst(), ["hello.txt", "logs"])
         lines = []
@@ -164,10 +192,9 @@ class Work(Case):
         self.assertEqual(self.said, ["user admin logged in from 127.0.0.1 via ftp", "user admin logged out from 127.0.0.1 via ftp"])
         self.assertEqual(accounts._present(), [])
 
-    def test_passive_and_active_connections_in_both_forms(self):
+    def test_passive_connections_in_both_forms(self):
+        self.require_passive()
         client = self.client("admin")
-        client.set_pasv(False)
-        self.assertEqual(self.get(client, "hello.txt"), b"hello\n")
         for command in ("PASV", "EPSV"):
             answer = client.sendcmd(command)
             place = ftplib.parse227(answer) if command == "PASV" else ftplib.parse229(answer, ("127.0.0.1", 0))
@@ -175,6 +202,10 @@ class Work(Case):
                 self.assertTrue(client.sendcmd("RETR hello.txt").startswith("150"))
                 self.assertEqual(line.recv(100), b"hello\n")
             client.voidresp()
+    def test_active_connections_in_both_forms(self):
+        client = self.client("admin")
+        client.set_pasv(False)
+        self.assertEqual(self.get(client, "hello.txt"), b"hello\n")
         with socket.create_server(("127.0.0.1", 0)) as door:
             client.sendcmd(f"EPRT |1|127.0.0.1|{door.getsockname()[1]}|")
             self.assertTrue(client.sendcmd("RETR hello.txt").startswith("150"))
@@ -188,6 +219,7 @@ class Work(Case):
         path.write_bytes(storage.MAGIC + b"sealed")
         path.chmod(0o600)
         client = self.client("admin")
+        client.set_pasv(False)
         self.assertIn("night.backup", client.nlst())
         self.assertEqual(self.get(client, "night.backup"), storage.MAGIC + b"sealed")
         client.storbinary("STOR copy.backup", io.BytesIO(storage.MAGIC + b"other"))
@@ -325,6 +357,7 @@ class Entry(Case):
 class Rights(Case):
     def test_reading_and_writing_are_two_policies(self):
         client = self.client("reader")
+        client.set_pasv(False)
         self.assertEqual(self.get(client, "hello.txt"), b"hello\n")
         for line in ("STOR x", "APPE hello.txt", "DELE hello.txt", "MKD x", "XMKD x", "RMD logs", "RNFR hello.txt", "RNTO x"):
             self.assertIn('policy "write"', self.refused(client, line))
@@ -358,6 +391,7 @@ class Rights(Case):
                     client.sendcmd("NOOP")
 
     def test_a_waiting_client_and_a_transfer_end_with_the_account(self):
+        self.require_passive()
         self.save({"anna": {}, "bert": {}})
         waiting, busy = self.client("anna"), self.client("bert")
         place = ftplib.parse227(busy.sendcmd("PASV"))
@@ -396,6 +430,7 @@ class Escapes(Case):
         os.mkfifo(self.area / "pipe.txt", 0o600)
         before = sorted(str(path) for path in self.folder.rglob("*"))
         client = self.client("admin")
+        client.set_pasv(False)
         self.assertEqual(sorted(client.nlst()), ["hello.txt", "logs"])
         for name in (*self.OUT, "link.txt", "way/secret", "hard.txt", "pipe.txt"):
             for word in ("RETR", "SIZE", "MDTM", "MLST", "DELE", "RNFR", "CWD", "RMD", "LIST", "NLST", "MLSD"):
@@ -425,6 +460,7 @@ class Escapes(Case):
         (self.folder / "secret").write_text("outside")
         os.symlink(self.folder / "secret", self.area / "link.txt")
         client = self.client("admin")
+        client.set_pasv(False)
         with self.assertRaises(ftplib.Error):
             client.storbinary("STOR link.txt", io.BytesIO(b"in"))
         self.assertEqual((self.folder / "secret").read_text(), "outside")
@@ -447,6 +483,7 @@ class Transfers(Case):
         self.refused(client, "LIST", "425")
 
     def test_another_address_cannot_take_the_data_connection(self):
+        self.require_passive()
         client = self.client("admin")
         place = ftplib.parse227(client.sendcmd("PASV"))
         # The kernel does not even answer it.
@@ -469,6 +506,7 @@ class Transfers(Case):
         client.voidresp()
 
     def test_a_port_is_open_for_one_transfer_only(self):
+        self.require_passive()
         client = self.client("admin")
         first, second = (ftplib.parse227(client.sendcmd("PASV")) for _ in range(2))
         with self.assertRaises(OSError):
@@ -486,6 +524,7 @@ class Transfers(Case):
             socket.create_connection(third, 2)
 
     def test_too_much_and_half_an_upload_leave_the_old_file(self):
+        self.require_passive()
         client = self.client("admin")
         with self.assertRaisesRegex(ftplib.error_perm, "^552|^550"):
             try:
@@ -505,6 +544,7 @@ class Transfers(Case):
         self.assertEqual(ftp.UPLOADS._value, 4)
 
     def test_nobody_comes_or_moves(self):
+        self.require_passive()
         client = self.client("admin")
         with patch.object(ftp, "DATA", .3):
             client.sendcmd("PASV")

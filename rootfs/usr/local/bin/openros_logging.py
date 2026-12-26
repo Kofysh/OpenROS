@@ -332,12 +332,12 @@ def own():
 
 def note(topic, level, text):
     """Write one message to the system log under a topic of the router, or several with commas between them."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as log:
-        try:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as log:
             log.connect(SOCKET)
             log.send(f"<{24 + SEVERITY[level]}>openros_{topic}{':script' * (MARK in os.environ)}: {text}".encode()[:1000])
-        except OSError:
-            pass
+    except OSError:
+        pass
 
 
 def _event(line):

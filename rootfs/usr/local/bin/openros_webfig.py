@@ -200,9 +200,10 @@ def system():
     from openros_winbox_wireless_windows import quick_set_modes
     active = [row["source-package"] for row in rows() if row.get("installed") and not row.get("disabled")]
     machine = os.uname().machine
+    quickset = quick_set_modes()
     return {"identity": socket.gethostname(), "version": _read("/etc/openros/version"), "board": facts.board(),
             "arch": facts.PROCESSORS.get(machine, machine), "packages": active, "features": sorted(facts.capabilities()),
-            "quickset": [bit for bit in range(32) if quick_set_modes() >> bit & 1]}
+            "quickset": [bit for bit in range(32) if quickset >> bit & 1]}
 
 
 def _read(path):

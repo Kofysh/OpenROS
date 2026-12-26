@@ -188,6 +188,12 @@ class SpawnTests(unittest.TestCase):
         self.assertEqual([d.stdout for d in done], [f"{n}\n" for n in range(20)])
         self.assertLess(time.monotonic() - begun, 6)  # One after the other takes ten.
         self.assertEqual(self.number(), self.pid)
+    def test_ended_commands_are_collected(self):
+        try:
+            self.children()
+        except FileNotFoundError:
+            self.skipTest("Kernel process children listing unavailable")
+        self.run_("slow", "1")
         self.assertTrue(until(lambda: not self.children()), "Ended commands were not collected")
 
     def test_a_command_that_hangs_is_killed(self):

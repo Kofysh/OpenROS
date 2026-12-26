@@ -55,6 +55,7 @@ class Router(unittest.TestCase):
         # Where packets leave is looked up in the routes of the router.
         self.enterContext(patch.object(live, "route", side_effect=ValueError))
         self.enterContext(patch.object(live, "addresses", return_value=[]))
+        self.enterContext(patch("openros_lte._devices", return_value={}))
         self.machine = engine.Engine(tools.stores(), path=self.folder / "engine.json", version="RouterOS 7.24.8")
 
     def line(self, text):
