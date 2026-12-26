@@ -1078,9 +1078,10 @@ def address_text(msg, names):
         value = ""
     if msg.has(0xFEFF25):
         value += "/" + str(msg.one(U, 0xFEFF25))
-    link = names.table((20, 0))[0].get(msg.one(U, 0xFEFF22, NONE))
-    if link:
-        value += "%" + link if value else link
+    if msg.has(0xFEFF22):
+        link = names.table((20, 0))[0].get(msg.one(U, 0xFEFF22, NONE))
+        if link:
+            value += "%" + link if value else link
     table = msg.one(U, VRF, NONE)
     if table != NONE and value and names.table((20, 101))[0].get(table) not in (None, "main"):
         value += "@" + names.table((20, 101))[0][table]

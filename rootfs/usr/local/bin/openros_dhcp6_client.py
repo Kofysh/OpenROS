@@ -28,7 +28,7 @@ from openros_dhcp import mac
 from openros_firewall_rules import routing_tables
 from openros_dhcp_edge import RUN, CLIENT, _load, _key, _status, server6
 import openros_ipv6_address as addresses
-from openros_network import atomic
+from openros_network import atomic, load as network, route_table
 from openros_ppp_dns import DHCP6
 
 SOLICIT, ADVERTISE, REQUEST, RENEW, REBIND, REPLY, RELEASE, INFO = 1, 2, 3, 5, 6, 7, 8, 11
@@ -380,18 +380,27 @@ class Client:
         """The default route to the router that answered, in each of the tables that the settings name, or none."""
         wanted, places = set(), self.cfg.get("default-route-tables", "default").split(",")
         if self.cfg.get("add-default-route") and server and ip.IPv6Address(server).is_link_local:
-            known = routing_tables() if places != ["default"] else {}
+            known = routing_tables() if any(place.partition(":")[0] != "default" for place in places) else {}
+            tables = {}
             for table, _, distance in (place.partition(":") for place in places):
-                if table == "default" or table in known:
-                    wanted.add((server, 254 if table == "default" else known[table][1], int(distance or self.cfg.get("default-route-distance", 1))))
+                if table == "default":
+                    master = os.path.basename(os.path.realpath(Path("/sys/class/net") / self.dev / "master"))
+                    config = network()
+                    own = master if config["links"].get(master, {}).get("kind") == "vrf" else "main"
+                    number = route_table(config, own)
+                else:
+                    number = known[table][1] if table in known else None
+                if number:
+                    tables.setdefault(number, int(distance or self.cfg.get("default-route-distance", 1)))
+            wanted = {(server, number, distance) for number, distance in tables.items()}
         for verb, lines in (("del", self.gateways - wanted), ("replace", wanted)):
             for line in sorted(lines):
                 gateway, table, distance = line
                 try:
+                    _ip("-6", "route", verb, "default", "via", gateway, "dev", self.dev, "table", table, "metric", distance, "proto", "dhcp")
                     if verb == "del":
                         self.gateways.discard(line)
-                    _ip("-6", "route", verb, "default", "via", gateway, "dev", self.dev, "table", table, "metric", distance, "proto", "dhcp")
-                    if verb == "replace":
+                    else:
                         self.gateways.add(line)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     # The address is there without the route. The next renewal tries again.

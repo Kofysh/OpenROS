@@ -73,6 +73,17 @@ class Encoding(unittest.TestCase):
                 self.assertEqual({number: item for _, number, item in sent(node, value)[5].items}, wanted)
         self.assertEqual(sent(node, "::1")[5].one(U, 0xFEFF1F), 2)
 
+    def test_unscoped_addresses_need_no_interface_lookup(self):
+        node, names = F("Gateway", "addr", "m5"), forms.Names()
+        with patch.object(names, "table", side_effect=AssertionError("unexpected lookup")):
+            for value in ("192.0.2.1", "2001:db8::1", "2001:db8::/48", "router.lan"):
+                with self.subTest(value=value):
+                    msg = M2()
+                    forms.encode(node, value, msg, Fixed())
+                    self.assertEqual(forms.decode(node, msg, names), value)
+        for value in ("fe80::1%ether1", "ether1", "192.0.2.1@guest"):
+            self.assertEqual(back(node, value), value)
+
     def test_tuples_inside_a_tuple_share_a_separator(self):
         halves = [F("", "tuple", c=[F("", "string", f"s{2 * n + 1}"), F("", "string", f"s{2 * n + 2}")], sep=":") for n in range(2)]
         node = F("Redirect", "tuple", None, "redirect", halves, sep=":")

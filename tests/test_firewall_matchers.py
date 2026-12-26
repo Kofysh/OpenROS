@@ -116,8 +116,12 @@ class Ports(unittest.TestCase):
                     self.assertEqual((rules.broken({"time": value}), rules.remark({"time": value}) is None), (not there, there))
 
     def test_a_note_when_the_interface_is_no_port(self):
-        self.assertIn("(lo) is not slave", rules.remark({"in-bridge-port": "lo"}))
-        self.assertIsNone(rules.remark({"in-bridge-port": "nobody-has-it"}))
+        with tempfile.TemporaryDirectory() as folder, patch.object(rules, "Path", return_value=Path(folder)):
+            (Path(folder) / "lo").mkdir()
+            (Path(folder) / "ether1" / "brport").mkdir(parents=True)
+            self.assertIn("(lo) is not slave", rules.remark({"in-bridge-port": "lo"}))
+            self.assertIsNone(rules.remark({"in-bridge-port": "ether1"}))
+            self.assertIsNone(rules.remark({"in-bridge-port": "nobody-has-it"}))
 
     def test_a_note_when_nothing_uses_a_value(self):
         with patch.object(rules, "socksified", return_value={"out": (900, "192.0.2.1 . 1080", None)}):

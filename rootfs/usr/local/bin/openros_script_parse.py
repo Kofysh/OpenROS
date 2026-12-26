@@ -422,7 +422,9 @@ class Parser:
                     return Command("path", "", (), line, text=self, wrong=(f"bad command name {word}", at))
                 if what == "command":
                     return self.device(path, word, line)
-                path = [*path, word]
+                path.append(word)
+                if len(path) > DEPTH:
+                    raise LimitError("menu depth limit exceeded", line)
             named, glued = True, self.at
             self.blanks()
             if self.char() == "/" and glued == self.at:
