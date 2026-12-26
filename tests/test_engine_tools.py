@@ -55,6 +55,7 @@ class Router(unittest.TestCase):
         # Where packets leave is looked up in the routes of the router.
         self.enterContext(patch.object(live, "route", side_effect=ValueError))
         self.enterContext(patch.object(live, "addresses", return_value=[]))
+        self.enterContext(patch("openros_lte._devices", return_value={}))
         self.machine = engine.Engine(tools.stores(), path=self.folder / "engine.json", version="RouterOS 7.24.8")
 
     def line(self, text):
@@ -71,6 +72,7 @@ class Router(unittest.TestCase):
 
 class Netwatch(Router):
     def test_only_what_was_given_is_listed(self):
+        self.enterContext(patch.object(tools.time, "clock_gettime_ns", return_value=600 * 10**9))
         self.line("tool/netwatch add host=192.0.2.1")
         self.line("tool/netwatch add host=192.0.2.2 type=icmp interval=20 packet-count=10 thr-tcp-conn-time=2s start-delay=0s")
         first, second = observer.DB.read(observer.WATCH)
@@ -81,6 +83,11 @@ class Netwatch(Router):
                                                          "start-delay=0ms thr-tcp-conn-time=2s type=icmp")
         self.line("tool/netwatch unset 1 packet-count")
         self.assertNotIn("packet-count", self.exported("tool/netwatch"))
+
+    def test_startup_delay_is_reported_before_the_router_is_ready(self):
+        with patch.object(tools.time, "clock_gettime_ns", return_value=60 * 10**9):
+            self.assertEqual(tools.Netwatch.waiting({"startup-delay": "5m", "status": "waiting"}),
+                             "waits for startup-delay=5m, 4m left")
 
     def test_results(self):
         self.line("tool/netwatch add host=192.0.2.1 type=icmp startup-delay=0s")

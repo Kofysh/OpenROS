@@ -360,6 +360,12 @@ class Encryption(WebTests):
 
 
 class Messages(unittest.TestCase):
+    def test_quickset_modes_are_read_once(self):
+        with patch("openros_winbox_wireless_windows.quick_set_modes", return_value=0b1010) as modes:
+            self.assertEqual(webfig.system()["quickset"], [1, 3])
+        modes.assert_called_once_with()
+
+
     def test_messages_survive_the_way_there_and_back(self):
         fields = {"b1": True, "u2": 0xFFFFFFFF, "q3": 5, "s4": "Größe", "r5": "0a0b", "a6": "20010db8" + "0" * 24,
                   "m7": {"ufeff20": 1, "sfeff26": "host"}, "B8": [True, False], "U9": [1, 2], "Qa": [3],

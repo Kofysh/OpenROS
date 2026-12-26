@@ -210,6 +210,8 @@ class Reader(Named):
         self.assertEqual(line.history, ["a", "b", "a"])
 
     def test_colours(self):
+        self.enterContext(mock.patch.dict(lineedit.os.environ))
+        lineedit.os.environ.pop("NO_COLOR", None)
         line, _ = self.line("/ip pool\x1b[F", known=Known(True))
         drawn = "".join(line.out).rsplit("\r\x1b[K", 1)[1]
         self.assertEqual(drawn, "openros> \x1b[36m/ip\x1b[m \x1b[36mpool\x1b[m")
@@ -291,6 +293,8 @@ class Unused(unittest.TestCase):
         import time
         pid, terminal = pty.fork()
         if not pid:
+            os.environ["TERM"] = "xterm-256color"
+            os.environ.pop("NO_COLOR", None)
             os.execvp(sys.executable, [sys.executable, "-B", "-c", f"""
 import sys
 sys.path.insert(0, {str(Path(lineedit.__file__).parent)!r})

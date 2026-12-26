@@ -372,9 +372,9 @@ AROUND = _Around()
 def modes():
     """{form: its radios are there}"""
     from openros_ports import radios
-    if not radios():
-        return []
     try:
+        if not radios():
+            return []
         rows = _rows(BASE)
         points = _access_points({"radios": rows})
         able = _abilities() if len(points) > 1 else {}

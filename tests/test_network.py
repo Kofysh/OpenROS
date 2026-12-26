@@ -431,7 +431,9 @@ class NetworkTransactions(unittest.TestCase):
         self.state["dhcp"] = {"usb2": True}
         self.state["routes"] = [{"dst-address": "192.0.2.0/24", "interface": "usb3"}, {"dst-address": "0.0.0.0/0", "gateway": "192.0.2.9"}]
         # A link of OpenROS's own that could not be made is a fault, not a device that was unplugged.
-        self.assertEqual(network.absent(self.state), {"usb0", "br-usb", "usb1", "usb2", "usb3"})
+        (self.root / "lo").mkdir()
+        with patch.object(network, "Path", return_value=self.root):
+            self.assertEqual(network.absent(self.state), {"usb0", "br-usb", "usb1", "usb2", "usb3"})
 
 
 class Ports(unittest.TestCase):

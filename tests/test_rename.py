@@ -208,7 +208,7 @@ class Folder(unittest.TestCase):
         config = {"links": {"br1": {"name": "br1", "kind": "bridge"}}, "peers": {}, "addresses": [["ether1", "10.0.0.1/24"]], "routes": []}
         for target, key, value in (
                 (rename, "ETC", self.etc), (rename, "RUN", self.etc / "run"), (rename, "SYS", self.etc / "sys"),
-                (ports, "STORE", self.etc / "ports.json"), (ports, "ports", lambda: [("slot", "ether1")]),
+                (ports, "STORE", self.etc / "ports.json"), (ports, "ports", lambda: [("slot", "ether1")]), (ports, "NET", self.etc / "sys"),
                 (net, "load", lambda: config), (routing, "CONFIG", self.etc / "frr.conf"),
                 (rename, "_locked", lambda *names: nullcontext()), (rename, "_daemons", lambda: None),
                 (rename, "_device", lambda *names: self.device.append(names))):
@@ -282,7 +282,7 @@ class Folder(unittest.TestCase):
 class Ports(unittest.TestCase):
     def test_a_port_remembers_its_first_name_and_number(self):
         def moved(data, old, new):
-            with patch.object(ports, "ports", lambda: list(data["ports"].items())):
+            with patch.object(ports, "ports", lambda: list(data["ports"].items())), patch.object(ports, "radios", return_value=[]):
                 return ports.moved(data, old, new)
         first = {"style": "ether", "ports": {"a": "ether1", "b": "ether2"}}
         wan = moved(first, "ether1", "WAN")

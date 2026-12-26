@@ -523,6 +523,7 @@ class Adapters(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
         self.enterContext(patch("openros_rename.rename", self.backend.rename))
+        self.enterContext(patch("openros_network.command", return_value="[]"))
         stores = {"ip/pool": menus.Pools(), "interface/bridge": menus.Bridges(), "interface/vlan": menus.Vlans(),
                   "ip/route": menus.Routes(), "ip/address": menus.Addresses(), "interface/list": fixture.Lists(),
                   "interface/list/member": menus.Members()}
@@ -934,7 +935,10 @@ class Refusals(unittest.TestCase):
     def test_the_reference_took_what_it_listed(self):
         """The check refuses no value of a recorded router. These are its own, and no command can give them."""
         folder = HERE.parent / "docs/reference"
-        state, shapes = [json.loads((folder / f"{name}-7.24.8.json").read_text(encoding="utf-8"))["menus"] for name in ("state", "shapes")]
+        try:
+            state, shapes = [json.loads((folder / f"{name}-7.24.8.json").read_text(encoding="utf-8"))["menus"] for name in ("state", "shapes")]
+        except FileNotFoundError as error:
+            self.skipTest(f"Reference recording unavailable: {error.filename}")
         names = ["ether1", "lo", *sorted(set(re.findall(r"\blab[a-z0-9]+", json.dumps([state, shapes]))))]
         machine, found, seen = engine.Engine({}), set(), 0
 

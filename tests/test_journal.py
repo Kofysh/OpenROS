@@ -16,6 +16,7 @@ import openros_admin as admin
 import openros_engine as engine
 import openros_engine_menus
 import openros_journal as journal
+import openros_logging as logging
 
 STATIC, DNS, PEERS, VLAN, ADDRESS = "ip/dns/static", "ip/dns", "interface/wireguard/peers", "interface/vlan", "ip/address"
 LABELS = "mpls/ldp/interface"
@@ -105,6 +106,12 @@ class Entries(Base):
         self.assertRegex(undo[2][0], r"^/ip dns static add address=192\.0\.2\.1 name=a\.lab ttl=5m")
         self.assertEqual((undo[3], redo[3]), (["/ip dns set cache-size=2048KiB"], ["/ip dns set cache-size=4096KiB"]))
         self.assertTrue(all(row["undoable"] and not row["redoable"] for row in entries))
+
+    def test_a_failed_logging_socket_does_not_interrupt_a_change(self):
+        with patch.object(logging.socket, "socket", side_effect=PermissionError("socket unavailable")):
+            self.do(DNS, "set", "cache-size=4096")
+        self.assertEqual(self.router.table(DNS, True)[0]["cache-size"], "4096")
+        self.assertEqual([(row["menu"], row["undoable"]) for row in journal.rows()], [(DNS, True)])
 
     def test_a_command_that_changes_nothing_leaves_no_entry(self):
         self.do(DNS, "set", "cache-size=2048")

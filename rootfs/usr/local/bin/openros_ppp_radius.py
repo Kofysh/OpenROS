@@ -69,7 +69,10 @@ def md4(data):
 
 
 def _des(key, block):
-    from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+    try:
+        from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+    except ImportError:
+        from cryptography.hazmat.primitives.ciphers.algorithms import TripleDES
     from cryptography.hazmat.primitives.ciphers import Cipher, modes
     bits = int.from_bytes(key, "big")
     # Every eighth bit of a DES key is a parity bit, which nobody looks at.
