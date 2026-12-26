@@ -1,0 +1,58 @@
+name: Network tests
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_iso:
+        description: Build the ISO and run the two-router QEMU checks
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-cryptography python3-dnspython python3-nacl python3-yaml
+      - name: Run network and management regression tests
+        run: |
+          PYTHONPATH=tests python3 -B -m unittest \
+            test_route_check test_dhcp test_dhcp6_queues \
+            test_winbox_firewall_windows test_engine_vpn.AssignedServers \
+            test_dns_static test_dns_lists test_routing_rules \
+            test_winbox_objects.WinBoxObjects.test_codec_with_random_and_damaged_messages \
+            test_management.ManagementTests.test_authentication_precedes_every_resource \
+            test_management.ManagementTests.test_csrf_and_command_authorization \
+            test_management.ManagementTests.test_other_origins_get_no_permission \
+            test_management.ManagementTests.test_unauthenticated_wire_commands_rejected \
+            test_access test_winbox_session
+
+  iso:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_iso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils e2fsprogs
+      - name: Build and verify the image
+        run: |
+          sudo bash build.sh
+          bash tests/check_image.sh
+      - name: Check two isolated routers
+        run: python3 -B tests/test_pair_iso.py --skip-reference-comparison
